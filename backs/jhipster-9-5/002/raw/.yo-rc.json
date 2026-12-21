@@ -1,0 +1,27 @@
+{
+  "generator-jhipster": {
+    "applicationType": "monolith",
+    "authenticationType": "jwt",
+    "baseName": "booking",
+    "buildTool": "maven",
+    "cacheProvider": "no",
+    "clientFramework": "no",
+    "creationTimestamp": 1702275161576,
+    "databaseMigration": "liquibase",
+    "databaseType": "sql",
+    "devDatabaseType": "postgresql",
+    "enableHibernateCache": false,
+    "enableTranslation": false,
+    "entities": ["Product", "Reservation", "StockReplenishment", "ProductReturn"],
+    "jhipsterVersion": "9.5.0",
+    "jwtSecretKey": "NGNhNjJkNDBjOThhY2NlMTI0OGFkOWIxMWM2NzBjZDY3MGVhYjQ4ZDJlM2EzNTQyZGE0ZjkzZTA4OGFlY2QyYzQ5YWI4MDU1Y2EzOTQzYjFiNTQ3ZTU5M2M2OTE5MGE3M2FlMTFjZGFiNTg5ZWUzNWRlYThkMjEyODc2YjUyYjc=",
+    "lastLiquibaseTimestamp": 1702275401000,
+    "packageName": "org.appgens.booking",
+    "prodDatabaseType": "postgresql",
+    "serverPort": "8080",
+    "skipClient": true,
+    "skipCommitHook": true,
+    "skipFakeData": true,
+    "skipUserManagement": false
+  }
+}

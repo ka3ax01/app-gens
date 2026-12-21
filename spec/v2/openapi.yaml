@@ -1,0 +1,753 @@
+openapi: 3.0.3
+info:
+  title: Booking API
+  version: 2.0.0
+  description: Единый API стенда app-gens с JWT. Неизвестные и повторные query-параметры отклоняются с 400. ID в
+    пути — положительное десятичное число без ведущих нулей.
+servers:
+  - url: http://localhost:8080
+security: []
+paths:
+  /api/authenticate:
+    post:
+      operationId: authenticate
+      summary: Получить JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Выдан JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /products:
+    get:
+      operationId: listProducts
+      summary: Найти товары
+      description: |
+        Фильтры применяются совместно до пагинации. Сортировка всегда по id ASC.
+        За концом списка возвращается 200 с пустым items и полным total.
+      parameters:
+        - name: q
+          in: query
+          description: Буквальная подстрока name или sku с учётом регистра, без обрезки пробелов. Символы % и _ обычные.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+          example: Tea
+        - name: inStock
+          in: query
+          description: true выбирает положительный остаток, false — нулевой. Без фильтра включены оба.
+          schema:
+            type: boolean
+        - name: page
+          in: query
+          description: Номер страницы с нуля
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000000
+            default: 0
+        - name: size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Страница товаров
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductPage"
+              example:
+                items:
+                  - id: 1
+                    sku: TEA-01
+                    name: Tea
+                    availableQuantity: 5
+                page: 0
+                size: 20
+                total: 1
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /products/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getProduct
+      summary: Получить товар и актуальный остаток
+      responses:
+        "200":
+          description: Товар
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+              example:
+                id: 1
+                sku: TEA-01
+                name: Tea
+                availableQuantity: 5
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /products/{id}/replenishments:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: replenishStock
+      summary: Пополнить запас
+      description: Требуется ROLE_ADMIN. Увеличение остатка и запись операции атомарны. Ключ уникален для пополнений
+        этого администратора.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplenishmentRequest"
+            example:
+              quantity: 4
+      responses:
+        "200":
+          description: Повтор с теми же данными. Возвращается исходная запись операции
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StockReplenishment"
+              example:
+                id: 1
+                productId: 1
+                quantity: 4
+        "201":
+          description: Запись операции создана
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StockReplenishment"
+              example:
+                id: 1
+                productId: 1
+                quantity: 4
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "409":
+          $ref: "#/components/responses/ReplenishmentConflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/InvalidQuantity"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /reservations:
+    post:
+      operationId: createReservation
+      summary: Забронировать товар
+      description: Требуется ROLE_USER. Владелец определяется по токену. Ключ чувствителен к регистру и уникален в
+        пределах владельца. Повтор с теми же данными возвращает текущее состояние брони. Списание и вставка
+        атомарны.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateReservationRequest"
+            example:
+              productId: 1
+              quantity: 2
+      responses:
+        "200":
+          description: Повтор с теми же данными
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reservation"
+              example:
+                id: 1
+                productId: 1
+                quantity: 2
+                status: ACTIVE
+                returnedQuantity: 0
+        "201":
+          description: Создана активная бронь
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reservation"
+              example:
+                id: 1
+                productId: 1
+                quantity: 2
+                status: ACTIVE
+                returnedQuantity: 0
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ProductNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/InvalidQuantity"
+        "500":
+          $ref: "#/components/responses/InternalError"
+      security:
+        - bearerAuth: []
+  /reservations/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getReservation
+      summary: Получить бронь
+      responses:
+        "200":
+          description: Текущее состояние брони
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reservation"
+              example:
+                id: 1
+                productId: 1
+                quantity: 2
+                status: ACTIVE
+                returnedQuantity: 0
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ReservationNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+      security:
+        - bearerAuth: []
+      description: ROLE_USER читает свои брони. ROLE_ADMIN может читать любую бронь. Для чужой брони при доступе
+        только с ROLE_USER ответ 404.
+  /reservations/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: cancelReservation
+      summary: Отменить бронь
+      description: Без тела запроса. Только владелец с ROLE_USER. Повтор отмены возвращает 200, остаток
+        восстанавливается один раз. Попытка отменить после выдачи даёт 409.
+      responses:
+        "200":
+          description: Отменённая бронь
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reservation"
+              example:
+                id: 1
+                productId: 1
+                quantity: 2
+                status: CANCELLED
+                returnedQuantity: 0
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ReservationNotFound"
+        "409":
+          $ref: "#/components/responses/ReservationStateConflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+      security:
+        - bearerAuth: []
+  /reservations/{id}/issue:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: issueReservation
+      summary: Подтвердить выдачу
+      description: Требуется ROLE_ADMIN. Запрос без тела. Выдаёт всё количество активной брони. Повтор возвращает
+        текущую бронь и сохраняет остаток.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Бронь после выдачи или её текущий статус при повторе
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reservation"
+              example:
+                id: 1
+                productId: 1
+                quantity: 3
+                status: ISSUED
+                returnedQuantity: 0
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ReservationNotFound"
+        "409":
+          $ref: "#/components/responses/ReservationStateConflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /reservations/{id}/returns:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: returnIssuedProduct
+      summary: Вернуть выданный товар
+      description: Требуется ROLE_ADMIN. Допускается полный или частичный возврат после выдачи. Ключ уникален для
+        возвратов этого администратора.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReturnRequest"
+            example:
+              quantity: 1
+      responses:
+        "200":
+          description: Повтор с теми же данными. Возвращается исходная запись операции
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductReturn"
+              example:
+                id: 1
+                reservationId: 1
+                quantity: 1
+        "201":
+          description: Запись операции создана
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductReturn"
+              example:
+                id: 1
+                reservationId: 1
+                quantity: 1
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ReservationNotFound"
+        "409":
+          $ref: "#/components/responses/ReturnConflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/InvalidQuantity"
+        "500":
+          $ref: "#/components/responses/InternalError"
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/Id"
+      example: 1
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+        pattern: ^[A-Za-z0-9_-]+$
+      example: order-1
+  schemas:
+    Id:
+      type: integer
+      format: int32
+      minimum: 1
+      maximum: 2147483647
+    Product:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - sku
+        - name
+        - availableQuantity
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[A-Z0-9-]+$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        availableQuantity:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 2147483647
+    ProductPage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - page
+        - size
+        - total
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/Product"
+        page:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+          description: Количество товаров после фильтрации до пагинации
+    Quantity:
+      type: integer
+      format: int32
+      minimum: 1
+      maximum: 1000
+    CreateReservationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - productId
+        - quantity
+      properties:
+        productId:
+          $ref: "#/components/schemas/Id"
+        quantity:
+          $ref: "#/components/schemas/Quantity"
+    ReservationStatus:
+      type: string
+      enum:
+        - ACTIVE
+        - CANCELLED
+        - ISSUED
+        - PARTIALLY_RETURNED
+        - RETURNED
+    Reservation:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - productId
+        - quantity
+        - status
+        - returnedQuantity
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        productId:
+          $ref: "#/components/schemas/Id"
+        quantity:
+          $ref: "#/components/schemas/Quantity"
+        status:
+          $ref: "#/components/schemas/ReservationStatus"
+        returnedQuantity:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1000
+          description: Сумма всех возвратов для брони
+    ApiError:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          enum:
+            - INVALID_REQUEST
+            - PRODUCT_NOT_FOUND
+            - RESERVATION_NOT_FOUND
+            - UNSUPPORTED_MEDIA_TYPE
+            - INVALID_QUANTITY
+            - INTERNAL_ERROR
+            - INSUFFICIENT_STOCK
+            - IDEMPOTENCY_CONFLICT
+            - UNAUTHORIZED
+            - FORBIDDEN
+            - RESERVATION_STATE_CONFLICT
+            - RETURN_QUANTITY_EXCEEDED
+            - STOCK_LIMIT_EXCEEDED
+        message:
+          type: string
+          minLength: 1
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - username
+        - password
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 50
+        password:
+          type: string
+          minLength: 1
+          maxLength: 72
+    LoginResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id_token
+      properties:
+        id_token:
+          type: string
+          minLength: 1
+          description: Подписанный JWT
+    ReplenishmentQuantity:
+      type: integer
+      format: int32
+      minimum: 1
+      maximum: 2147483647
+    ReplenishmentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - quantity
+      properties:
+        quantity:
+          $ref: "#/components/schemas/ReplenishmentQuantity"
+    ReturnRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - quantity
+      properties:
+        quantity:
+          $ref: "#/components/schemas/Quantity"
+    StockReplenishment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - productId
+        - quantity
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        productId:
+          $ref: "#/components/schemas/Id"
+        quantity:
+          $ref: "#/components/schemas/ReplenishmentQuantity"
+    ProductReturn:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - reservationId
+        - quantity
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+        reservationId:
+          $ref: "#/components/schemas/Id"
+        quantity:
+          $ref: "#/components/schemas/Quantity"
+  responses:
+    BadRequest:
+      description: Неверный параметр, заголовок, структура или тип данных
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          example:
+            code: INVALID_REQUEST
+            message: Неверный параметр, заголовок, структура или тип данных
+    ProductNotFound:
+      description: Товар не найден
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          example:
+            code: PRODUCT_NOT_FOUND
+            message: Товар не найден
+    ReservationNotFound:
+      description: Бронь не найдена
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          example:
+            code: RESERVATION_NOT_FOUND
+            message: Бронь не найдена
+    UnsupportedMediaType:
+      description: Требуется application/json
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          example:
+            code: UNSUPPORTED_MEDIA_TYPE
+            message: Требуется application/json
+    InvalidQuantity:
+      description: Целое количество вне диапазона операции
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          example:
+            code: INVALID_QUANTITY
+            message: Количество вне диапазона операции
+    InternalError:
+      description: Внутренняя ошибка
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          example:
+            code: INTERNAL_ERROR
+            message: Внутренняя ошибка
+    Conflict:
+      description: Недостаточный остаток или повторное использование ключа с другими данными
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            stock:
+              value:
+                code: INSUFFICIENT_STOCK
+                message: Недостаточно товара
+            key:
+              value:
+                code: IDEMPOTENCY_CONFLICT
+                message: Ключ занят другим запросом
+    Unauthorized:
+      description: Требуются действительные учётные данные
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          example:
+            code: UNAUTHORIZED
+            message: Требуются действительные учётные данные
+    Forbidden:
+      description: Недостаточно прав для операции
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          example:
+            code: FORBIDDEN
+            message: Недостаточно прав для операции
+    ReservationStateConflict:
+      description: Статус брони не допускает операцию
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          example:
+            code: RESERVATION_STATE_CONFLICT
+            message: Статус брони не допускает операцию
+    ReplenishmentConflict:
+      description: Превышен предел общего запаса или ключ занят другим запросом
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            limit:
+              value:
+                code: STOCK_LIMIT_EXCEEDED
+                message: Превышен предел общего запаса
+            key:
+              value:
+                code: IDEMPOTENCY_CONFLICT
+                message: Ключ занят другим запросом
+    ReturnConflict:
+      description: Статус брони, количество или занятый ключ препятствуют возврату
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+          examples:
+            state:
+              value:
+                code: RESERVATION_STATE_CONFLICT
+                message: Товар ещё не выдан
+            quantity:
+              value:
+                code: RETURN_QUANTITY_EXCEEDED
+                message: Это количество уже нельзя вернуть
+            key:
+              value:
+                code: IDEMPOTENCY_CONFLICT
+                message: Ключ занят другим запросом
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

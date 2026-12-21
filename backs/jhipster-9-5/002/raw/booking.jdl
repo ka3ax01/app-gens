@@ -1,0 +1,60 @@
+application {
+  config {
+    baseName booking
+    packageName org.appgens.booking
+    applicationType monolith
+    buildTool maven
+    clientFramework no
+    skipClient true
+    skipUserManagement false
+    authenticationType jwt
+    databaseType sql
+    devDatabaseType postgresql
+    prodDatabaseType postgresql
+    cacheProvider no
+    enableHibernateCache false
+    enableTranslation false
+    serverPort 8080
+  }
+  entities Product, Reservation, StockReplenishment, ProductReturn
+}
+
+enum ReservationStatus {
+  ACTIVE,
+  CANCELLED,
+  ISSUED,
+  PARTIALLY_RETURNED,
+  RETURNED
+}
+
+entity Product (products) {
+  sku String required unique minlength(1) maxlength(64) pattern(/^[A-Z0-9-]+$/),
+  name String required minlength(1) maxlength(200),
+  availableQuantity Integer required min(0)
+}
+
+entity Reservation (reservations) {
+  quantity Integer required min(1) max(1000),
+  status ReservationStatus required,
+  idempotencyKey String required minlength(1) maxlength(64) pattern(/^[A-Za-z0-9_-]+$/)
+}
+
+entity StockReplenishment (stock_replenishments) {
+  quantity Integer required min(1),
+  idempotencyKey String required minlength(1) maxlength(64) pattern(/^[A-Za-z0-9_-]+$/)
+}
+
+entity ProductReturn (product_returns) {
+  quantity Integer required min(1) max(1000),
+  idempotencyKey String required minlength(1) maxlength(64) pattern(/^[A-Za-z0-9_-]+$/)
+}
+
+relationship ManyToOne {
+  Reservation{product required} to Product,
+  Reservation{owner required} to User with builtInEntity,
+  Reservation{issuedBy} to User with builtInEntity,
+  StockReplenishment{product required} to Product,
+  StockReplenishment{createdBy required} to User with builtInEntity,
+  ProductReturn{reservation required} to Reservation,
+  ProductReturn{createdBy required} to User with builtInEntity
+}

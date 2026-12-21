@@ -1,0 +1,64 @@
+name: app-gens-test
+x-booking-connection: &booking-connection
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: booking
+  DB_POOL_MAX: "10"
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${STAND_ADMIN_PASSWORD:?Use node scripts/stand.mjs}
+      APP_PASSWORD: ${STAND_APP_PASSWORD:?Use node scripts/stand.mjs}
+      MIGRATE_PASSWORD: ${STAND_MIGRATE_PASSWORD:?Use node scripts/stand.mjs}
+      POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+    volumes:
+      - booking-migrations-data:/var/lib/postgresql/data
+      - ./db:/bench/db:ro
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+    cpus: 2.0
+    mem_limit: 1g
+    shm_size: 256m
+
+  backend:
+    profiles: [api]
+    image: &backend-image app-gens-backend:${STAND_TAG:-unselected}
+    build:
+      context: ${STAND_CONTEXT:-./backs}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    labels:
+      app-gens.variant: ${STAND_CONTEXT:-none}
+    environment:
+      <<: *booking-connection
+      DB_USER: booking_app
+      DB_PASSWORD: ${STAND_APP_PASSWORD:?Use node scripts/stand.mjs}
+    ports:
+      - "127.0.0.1:8080:8080"
+    cpus: 2.0
+    mem_limit: 1g
+
+  prepare:
+    profiles: [api]
+    image: *backend-image
+    entrypoint: ["/app/stand"]
+    environment:
+      <<: *booking-connection
+      DB_USER: booking_migrate
+      DB_PASSWORD: ${STAND_MIGRATE_PASSWORD:?Use node scripts/stand.mjs}
+    volumes:
+      - ./.stand/fixtures:/fixtures:ro
+    cpus: 2.0
+    mem_limit: 1g
+
+volumes:
+  booking-migrations-data:

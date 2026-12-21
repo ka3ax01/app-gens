@@ -1,0 +1,252 @@
+openapi: 3.0.3
+info:
+  title: Booking API
+  version: 1.0.0
+  description: |
+    Единый API стенда app-gens. Запросы без авторизации.
+    Неизвестные и повторные query-параметры отклоняются с 400.
+    ID в пути — положительное десятичное число без ведущих нулей.
+servers:
+  - url: http://localhost:8080
+security: []
+paths:
+  /products:
+    get:
+      operationId: listProducts
+      summary: Найти товары
+      description: |
+        Фильтры применяются совместно до пагинации. Сортировка всегда по id ASC.
+        За концом списка возвращается 200 с пустым items и полным total.
+      parameters:
+        - name: q
+          in: query
+          description: Буквальная подстрока name или sku с учётом регистра, без обрезки пробелов. Символы % и _ обычные.
+          schema: { type: string, minLength: 1, maxLength: 100 }
+          example: Tea
+        - name: inStock
+          in: query
+          description: true выбирает положительный остаток, false — нулевой. Без фильтра включены оба.
+          schema: { type: boolean }
+        - name: page
+          in: query
+          description: Номер страницы с нуля
+          schema: { type: integer, minimum: 0, maximum: 1000000, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Страница товаров
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductPage' }
+              example: { items: [{ id: 1, sku: TEA-01, name: Tea, availableQuantity: 5 }], page: 0, size: 20, total: 1 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /products/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getProduct
+      summary: Получить товар и актуальный остаток
+      responses:
+        '200':
+          description: Товар
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Product' }
+              example: { id: 1, sku: TEA-01, name: Tea, availableQuantity: 5 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/ProductNotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /reservations:
+    post:
+      operationId: createReservation
+      summary: Забронировать товар
+      description: |
+        Ключ уникален для всей БД, чувствителен к регистру. Сначала проверяются входные данные,
+        затем занятый ключ, наличие товара и остаток. Ошибки не занимают новый ключ.
+        При совпадении productId и quantity повтор возвращает текущее состояние той же брони,
+        даже если она уже отменена. Списание и вставка атомарны.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_-]+$' }
+          example: order-1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateReservationRequest' }
+            example: { productId: 1, quantity: 2 }
+      responses:
+        '201':
+          description: Создана активная бронь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+              example: { id: 1, productId: 1, quantity: 2, status: ACTIVE }
+        '200':
+          description: Повтор с теми же данными
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+              example: { id: 1, productId: 1, quantity: 2, status: ACTIVE }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/ProductNotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/InvalidQuantity' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /reservations/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getReservation
+      summary: Получить бронь
+      responses:
+        '200':
+          description: Текущее состояние брони
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+              example: { id: 1, productId: 1, quantity: 2, status: ACTIVE }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/ReservationNotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /reservations/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: cancelReservation
+      summary: Отменить бронь
+      description: Без тела запроса. Повтор возвращает 200. Остаток восстанавливается ровно один раз.
+      responses:
+        '200':
+          description: Отменённая бронь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+              example: { id: 1, productId: 1, quantity: 2, status: CANCELLED }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/ReservationNotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+      example: 1
+  schemas:
+    Id:
+      type: integer
+      format: int32
+      minimum: 1
+      maximum: 2147483647
+    Product:
+      type: object
+      additionalProperties: false
+      required: [id, sku, name, availableQuantity]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        sku: { type: string, minLength: 1, maxLength: 64, pattern: '^[A-Z0-9-]+$' }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        availableQuantity: { type: integer, format: int32, minimum: 0, maximum: 2147483647 }
+    ProductPage:
+      type: object
+      additionalProperties: false
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/Product' }
+        page: { type: integer, minimum: 0, maximum: 1000000 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total:
+          type: integer
+          minimum: 0
+          description: Количество товаров после фильтрации до пагинации
+    Quantity:
+      type: integer
+      format: int32
+      minimum: 1
+      maximum: 1000
+    CreateReservationRequest:
+      type: object
+      additionalProperties: false
+      required: [productId, quantity]
+      properties:
+        productId: { $ref: '#/components/schemas/Id' }
+        quantity: { $ref: '#/components/schemas/Quantity' }
+    ReservationStatus:
+      type: string
+      enum: [ACTIVE, CANCELLED]
+    Reservation:
+      type: object
+      additionalProperties: false
+      required: [id, productId, quantity, status]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        productId: { $ref: '#/components/schemas/Id' }
+        quantity: { $ref: '#/components/schemas/Quantity' }
+        status: { $ref: '#/components/schemas/ReservationStatus' }
+    ApiError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [INVALID_REQUEST, PRODUCT_NOT_FOUND, RESERVATION_NOT_FOUND, UNSUPPORTED_MEDIA_TYPE, INVALID_QUANTITY, INTERNAL_ERROR, INSUFFICIENT_STOCK, IDEMPOTENCY_CONFLICT]
+        message: { type: string, minLength: 1 }
+  responses:
+    BadRequest:
+      description: Неверный параметр, заголовок, структура или тип данных
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+          example: { code: INVALID_REQUEST, message: 'Неверный параметр, заголовок, структура или тип данных' }
+    ProductNotFound:
+      description: Товар не найден
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+          example: { code: PRODUCT_NOT_FOUND, message: 'Товар не найден' }
+    ReservationNotFound:
+      description: Бронь не найдена
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+          example: { code: RESERVATION_NOT_FOUND, message: 'Бронь не найдена' }
+    UnsupportedMediaType:
+      description: Требуется application/json
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+          example: { code: UNSUPPORTED_MEDIA_TYPE, message: 'Требуется application/json' }
+    InvalidQuantity:
+      description: Количество вне диапазона 1…1000
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+          example: { code: INVALID_QUANTITY, message: 'Количество вне диапазона 1…1000' }
+    InternalError:
+      description: Внутренняя ошибка
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+          example: { code: INTERNAL_ERROR, message: 'Внутренняя ошибка' }
+    Conflict:
+      description: Недостаточный остаток или повторное использование ключа с другими данными
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }
+          examples:
+            stock:
+              value: { code: INSUFFICIENT_STOCK, message: Недостаточно товара }
+            key:
+              value: { code: IDEMPOTENCY_CONFLICT, message: Ключ занят другим запросом }
